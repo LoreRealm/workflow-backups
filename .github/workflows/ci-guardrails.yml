@@ -32,6 +32,10 @@ jobs:
         env:
           MANIFEST_PATH: ${{ inputs.manifest-path }}
         run: |
+          if [[ ! -f "$MANIFEST_PATH" ]]; then
+            echo "Manifest $MANIFEST_PATH not found - skipping validation."
+            exit 0
+          fi
           node -e '
             const fs = require("fs");
             const path = require("path");

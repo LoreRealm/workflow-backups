@@ -2,6 +2,11 @@ name: Diagnose Failed Build
 
 on:
   workflow_call:
+    inputs:
+      run-id:
+        description: "ID of the failed workflow run to diagnose"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -11,34 +16,50 @@ permissions:
 jobs:
   diagnose:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Open or update failure tracking issue
         uses: actions/github-script@v7
+        env:
+          RUN_ID: ${{ inputs.run-id }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const run = context.payload.workflow_run;
-            if (!run || run.conclusion !== 'failure') {
-              core.info('Triggering run did not fail - nothing to do.');
+            const runId = process.env.RUN_ID;
+
+            // Fetch the run directly — no dependence on trigger payload context,
+            // so this works as a workflow_call from any caller.
+            const run = await github.rest.actions.getWorkflowRun({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: runId
+            });
+            const r = run.data;
+
+            if (r.conclusion !== 'failure') {
+              core.info(`Run ${runId} concluded '${r.conclusion}' - nothing to do.`);
               return;
             }
 
-            const title = `CI failure: ${run.name} (#${run.run_number})`;
+            const marker = `<!-- ci-workflow:${r.name} -->`;
+            const title = `CI failure: ${r.name} (#${r.run_number})`;
 
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner: context.repo.owner,
               repo: context.repo.repo,
-              run_id: run.id
+              run_id: runId
             });
 
             const failedJobs = jobs.filter(j => j.conclusion === 'failure');
-            let report = `**Run:** [${run.display_title || run.head_commit.message}](${run.html_url})\n`;
-            report += `**Commit:** ${run.head_sha.slice(0, 7)}\n`;
-            report += `**Branch:** ${run.head_branch}\n\n`;
+            let report = `${marker}\n`;
+            report += `**Workflow:** ${r.name}\n`;
+            report += `**Run:** [${r.display_title || r.head_commit.message}](${r.html_url})\n`;
+            report += `**Commit:** ${r.head_sha.slice(0, 7)}\n`;
+            report += `**Branch:** ${r.head_branch}\n\n`;
             report += `## Failed jobs\n\n`;
             for (const j of failedJobs) {
               report += `- **${j.name}**\n`;
-              const failedSteps = j.steps.filter(s => s.conclusion === 'failure');
+              const failedSteps = (j.steps || []).filter(s => s.conclusion === 'failure');
               for (const s of failedSteps) {
                 report += `  - step \`${s.name}\` failed at ${new Date(s.started_at).toISOString()}\n`;
               }
@@ -46,14 +67,16 @@ jobs:
             report += `\nDownload the full logs from the run page (gear icon on each failed job).\n`;
             report += `Issue auto-created by the diagnose workflow.`;
 
-            const issues = await github.rest.issues.listForRepo({
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               state: 'open',
               labels: 'ci-failure'
-            }).catch(() => ({ data: [] }));
+            }).catch(() => []);
 
-            const existing = issues.data.find(i => i.title.startsWith('CI failure:'));
+            const existing = issues.find(
+              i => (i.body && i.body.includes(marker)) || i.title.startsWith(`CI failure: ${r.name} (`)
+            );
 
             if (existing) {
               await github.rest.issues.createComment({
@@ -62,14 +85,14 @@ jobs:
                 issue_number: existing.number,
                 body: report
               });
-              core.info(`Commented on existing issue #${existing.number}`);
+              core.info(`Commented on existing issue #${existing.number} for workflow "${r.name}"`);
             } else {
               await github.rest.issues.create({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                title: title,
+                title,
                 body: report,
                 labels: ['ci-failure']
               });
-              core.info(`Created new failure issue`);
+              core.info(`Created new failure issue for workflow "${r.name}"`);
             }

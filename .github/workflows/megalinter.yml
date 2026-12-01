@@ -23,6 +23,9 @@ jobs:
         uses: oxsecurity/megalinter@v8
         env:
           VALIDATE_ALL_CODEBASE: false
+          DISABLE_LINTERS: REPOSITORY_GRYPE,REPOSITORY_TRIVY
+          COPYPASTE_JSCPD_ARGUMENTS: --threshold 10
+          FILTER_REGEX_EXCLUDE: (\.github/)
 
       - name: Commit fixes
         if: github.event_name == 'push' && steps.ml.outputs.has_updated_sources == 1

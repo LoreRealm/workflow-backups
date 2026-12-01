@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           # Full pnpm version spec if pinned, e.g. "pnpm@9.15.0" -> "9.15.0"
-          pnpm_pinned=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' package.json 2>/dev/null | head -n1)
+          pnpm_pinned=$([[ -f package.json ]] && sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' package.json | head -n1)
           if [[ -z "$pnpm_pinned" && -f pnpm-lock.yaml ]]; then
             lv=$(sed -n 's/^lockfileVersion:[[:space:]]*"\?\([0-9]*\).*/\1/p' pnpm-lock.yaml | head -n1)
             case "$lv" in

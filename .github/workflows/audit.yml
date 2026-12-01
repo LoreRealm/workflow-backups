@@ -1,0 +1,173 @@
+name: Security Audit
+
+on:
+  workflow_call:
+    inputs:
+      fail-on-high:
+        description: "Fail the audit when high/critical vulnerabilities are found"
+        type: boolean
+        required: false
+        default: false
+      node-version:
+        description: "Node.js version for Node steps"
+        type: string
+        required: false
+        default: "22"
+      warn-outdated:
+        description: "Emit a warning annotation when the detected toolchain major is EOL"
+        type: boolean
+        required: false
+        default: true
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        type: number
+        required: false
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  security-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # Detection only — no version inputs needed.
+      # Priority: packageManager field (exact pin) > lockfile format (major guess).
+      - name: Detect package ecosystems and versions
+        id: ecosystems
+        shell: bash
+        run: |
+          # Full pnpm version spec if pinned, e.g. "pnpm@9.15.0" -> "9.15.0"
+          pnpm_pinned=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' package.json 2>/dev/null | head -n1)
+          if [[ -z "$pnpm_pinned" && -f pnpm-lock.yaml ]]; then
+            lv=$(sed -n 's/^lockfileVersion:[[:space:]]*"\?\([0-9]*\).*/\1/p' pnpm-lock.yaml | head -n1)
+            case "$lv" in
+              6) pnpm_pinned=9 ;;
+              9) pnpm_pinned=10 ;;
+              *) pnpm_pinned=9 ;;
+            esac
+          fi
+
+          {
+            echo "has_npm=$(  [[ -f package-lock.json ]]   && echo true || echo false )"
+            echo "has_pnpm=$( [[ -f pnpm-lock.yaml ]]     && echo true || echo false )"
+            echo "has_yarn=$( [[ -f yarn.lock ]]          && echo true || echo false )"
+            echo "yarn_is_berry=$( grep -q '^__metadata:' yarn.lock 2>/dev/null && echo true || echo false )"
+            echo "has_python=$( [[ -f requirements.txt || -f pyproject.toml || -f poetry.lock || -f uv.lock ]] && echo true || echo false )"
+            echo "has_rust=$(  [[ -f Cargo.lock ]]          && echo true || echo false )"
+            echo "pnpm_version=${pnpm_pinned}"
+            echo "pnpm_major=$(echo "${pnpm_pinned}" | cut -d. -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Non-blocking suggestion when the detected toolchain major is EOL.
+      # Update the table below occasionally; it reflects maintenance status
+      # as of late 2026. Always annotates (::warning), never fails the build.
+      - name: Check toolchain currency
+        if: inputs.warn-outdated
+        shell: bash
+        run: |
+          declare -A EOL=(
+            ["pnpm/8"]="pnpm 8 is end-of-life. Recommended: update the \"packageManager\" field in package.json to pnpm@10.x"
+          )
+          key="pnpm/${{ steps.ecosystems.outputs.pnpm_major }}"
+          if [[ -n "${EOL[$key]:-}" ]]; then
+            echo "::warning title=EOL toolchain::${EOL[$key]}"
+          fi
+
+      # --- npm ---
+      - name: Setup Node.js
+        if: steps.ecosystems.outputs.has_npm == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+
+      - name: Run npm audit
+        if: steps.ecosystems.outputs.has_npm == 'true'
+        shell: bash
+        run: |
+          if ${{ inputs.fail-on-high }}; then
+            npm audit --audit-level=high
+          else
+            npm audit --audit-level=high || true
+          fi
+
+      # --- pnpm (exact pin honored; lockfile-major fallback) ---
+      - name: Setup pnpm
+        if: steps.ecosystems.outputs.has_pnpm == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ steps.ecosystems.outputs.pnpm_version }}
+
+      - name: Run pnpm audit
+        if: steps.ecosystems.outputs.has_pnpm == 'true'
+        shell: bash
+        run: |
+          if ${{ inputs.fail-on-high }}; then
+            pnpm audit --prod
+          else
+            pnpm audit --prod || true
+          fi
+
+      # --- yarn (command chosen by lockfile format) ---
+      - name: Setup Node.js for yarn
+        if: steps.ecosystems.outputs.has_yarn == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+
+      - name: Setup yarn berry
+        if: steps.ecosystems.outputs.has_yarn == 'true' && steps.ecosystems.outputs.yarn_is_berry == 'true'
+        shell: bash
+        run: corepack enable
+
+      - name: Run yarn audit
+        if: steps.ecosystems.outputs.has_yarn == 'true'
+        shell: bash
+        run: |
+          AUDIT_CMD="yarn audit --groups dependencies"           # yarn 1
+          if [[ "${{ steps.ecosystems.outputs.yarn_is_berry }}" == "true" ]]; then
+            AUDIT_CMD="yarn npm audit --all"                      # yarn 2+
+          fi
+          if ${{ inputs.fail-on-high }}; then
+            $AUDIT_CMD
+          else
+            $AUDIT_CMD || true
+          fi
+
+      # --- Python ---
+      # NOTE: pip-audit has no minimum-severity flag (unlike npm's --audit-level).
+      # With fail-on-high=true it fails on ANY reported vulnerability, including
+      # low-severity ones. Filter its JSON output yourself if that matters.
+      - name: Run pip-audit
+        if: steps.ecosystems.outputs.has_python == 'true'
+        shell: bash
+        run: |
+          python3 -m pip install --upgrade pip pip-audit
+          if [[ -f requirements.txt ]]; then
+            pip-audit -r requirements.txt || test ${{ !inputs.fail-on-high }}
+          else
+            pip-audit || test ${{ !inputs.fail-on-high }}
+          fi
+
+      # --- Rust ---
+      # Prebuilt binary (~seconds) instead of `cargo install` (~5-10 min build).
+      - name: Install cargo-audit
+        if: steps.ecosystems.outputs.has_rust == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Run cargo audit
+        if: steps.ecosystems.outputs.has_rust == 'true'
+        shell: bash
+        run: |
+          if ${{ inputs.fail-on-high }}; then
+            cargo audit
+          else
+            cargo audit || true
+          fi

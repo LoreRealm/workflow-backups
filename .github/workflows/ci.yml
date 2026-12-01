@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: lint and audit only read. Contents write is NOT needed here
+# (MegaLinter's reusable workflow declares its own write for auto-fix commits
+# on push events; PR runs stay read-only).
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    uses: LoreRealm/workflow-backups/.github/workflows/megalinter.yml@main
+
+  audit:
+    uses: LoreRealm/workflow-backups/.github/workflows/audit.yml@main
+    with:
+      fail-on-high: false
+
+  guardrails:
+    uses: LoreRealm/workflow-backups/.github/workflows/ci-guardrails.yml@main
+    with:
+      manifest-path: module.json

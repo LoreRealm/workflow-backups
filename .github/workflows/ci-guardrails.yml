@@ -1,0 +1,82 @@
+name: CI Guardrails
+
+on:
+  workflow_call:
+    inputs:
+      manifest-path:
+        description: "Optional manifest path to validate (e.g. module.json); leave empty to skip"
+        type: string
+        required: false
+        default: ""
+      zip-path:
+        description: "Optional built .zip to verify contains the manifest; requires manifest-path"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      # Manifest validation: parses JSON, checks required fields, and verifies
+      # every referenced esmodule/script/style actually exists on disk.
+      - name: Validate manifest JSON and entrypoints
+        if: inputs.manifest-path != ''
+        shell: bash
+        env:
+          MANIFEST_PATH: ${{ inputs.manifest-path }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const manifestPath = process.env.MANIFEST_PATH;
+            const raw = fs.readFileSync(manifestPath, "utf8");
+            const data = JSON.parse(raw);
+
+            for (const field of ["id", "version"]) {
+              if (!data[field]) {
+                throw new Error("Missing required manifest field: " + field);
+              }
+            }
+
+            const baseDir = path.dirname(manifestPath);
+            const candidates = [
+              ...(Array.isArray(data.esmodules) ? data.esmodules : []),
+              ...(Array.isArray(data.scripts) ? data.scripts : []),
+              ...(Array.isArray(data.styles) ? data.styles : [])
+            ];
+
+            for (const rel of candidates) {
+              const full = path.join(baseDir, rel);
+              if (!fs.existsSync(full)) {
+                throw new Error("Referenced file does not exist: " + full);
+              }
+            }
+            console.log("Validated " + manifestPath + " (" + candidates.length + " asset paths checked).");
+          '
+
+      # Zip inspection asserts something: the manifest MUST be inside the
+      # archive, or the step fails. Path passed via env to avoid shell injection.
+      - name: Verify ZIP archive contains manifest
+        if: inputs.manifest-path != ''
+        shell: bash
+        env:
+          MANIFEST_PATH: ${{ inputs.manifest-path }}
+          ZIP_PATH: ${{ inputs.zip-path }}
+        run: |
+          if [[ -z "$ZIP_PATH" ]]; then
+            echo "zip-path not provided - skipping zip verification."
+            exit 0
+          fi
+          test -f "$ZIP_PATH"
+          if ! unzip -l "$ZIP_PATH" | grep -q "$MANIFEST_PATH"; then
+            echo "::error::Manifest ($MANIFEST_PATH) not found inside $ZIP_PATH"
+            exit 1
+          fi
+          unzip -l "$ZIP_PATH"

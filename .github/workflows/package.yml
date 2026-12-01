@@ -1,0 +1,104 @@
+name: Package
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: "Base name for the output archive (without .zip)"
+        type: string
+        required: false
+        default: "artifact"
+      source-dir:
+        description: "Directory to package (use '.' for repo root)"
+        type: string
+        required: false
+        default: "."
+      build-command:
+        description: "Optional shell build command to run before packaging"
+        type: string
+        required: false
+        default: ""
+      exclude-patterns:
+        description: "Space-separated zip exclude patterns (use ** for nested paths)"
+        type: string
+        required: false
+        default: "*.git* .github/** node_modules/* **/node_modules/* .DS_Store *.log"
+      node-version:
+        description: "Node.js version for the optional build step"
+        type: string
+        required: false
+        default: "22"
+      upload-artifact:
+        description: "Upload packaged archive as a workflow artifact"
+        type: boolean
+        required: false
+        default: true
+      retention-days:
+        description: "Workflow artifact retention period in days"
+        type: number
+        required: false
+        default: 14
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        type: number
+        required: false
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        if: inputs.build-command != ''
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+
+      # build-command and exclude-patterns are interpolated into a shell script.
+      # Safe here: only the calling workflow (same repo/trust boundary) sets them.
+      # zizmor/actions-lint may flag these; that is expected.
+      - name: Run build command
+        if: inputs.build-command != ''
+        shell: bash
+        run: ${{ inputs.build-command }}
+
+      - name: Package ZIP archive
+        id: pkg
+        shell: bash
+        run: |
+          OUT_ZIP="${{ inputs.artifact-name }}.zip"
+          rm -f "$OUT_ZIP"
+
+          # Split excluding empty tokens so a trailing space or empty input
+          # can't cause an unintended nonzero exit under bash -e.
+          read -r -a EXCLUDES <<< "${{ inputs.exclude-patterns }}"
+          ZIP_ARGS=()
+          for pat in "${EXCLUDES[@]}"; do
+            if [[ -n "$pat" ]]; then
+              ZIP_ARGS+=("-x" "$pat")
+            fi
+          done
+
+          if [[ "${{ inputs.source-dir }}" == "." ]]; then
+            zip -r "$OUT_ZIP" . -x "$OUT_ZIP" "${ZIP_ARGS[@]+"${ZIP_ARGS[@]}"}"
+          else
+            (cd "${{ inputs.source-dir }}" && zip -r "$OLDPWD/$OUT_ZIP" . -x "$OUT_ZIP" "${ZIP_ARGS[@]+"${ZIP_ARGS[@]}"}")
+          fi
+
+          echo "zip_path=$OUT_ZIP" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_ZIP"
+
+      - name: Upload workflow artifact
+        if: inputs.upload-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}-${{ github.run_number }}
+          path: ${{ steps.pkg.outputs.zip_path }}
+          retention-days: ${{ inputs.retention-days }}

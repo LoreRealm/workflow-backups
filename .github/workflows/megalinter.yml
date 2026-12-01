@@ -1,0 +1,34 @@
+name: MegaLinter
+
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+
+env:
+  APPLY_FIXES: all
+  APPLY_FIXES_EVENT: push
+
+jobs:
+  megalinter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: MegaLinter
+        id: ml
+        uses: oxsecurity/megalinter@v8
+        env:
+          VALIDATE_ALL_CODEBASE: false
+
+      - name: Commit fixes
+        if: github.event_name == 'push' && steps.ml.outputs.has_updated_sources == 1
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "chore: apply megalinter auto-fixes [skip ci]" || echo "No fixes to commit"
+          git push

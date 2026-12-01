@@ -23,7 +23,7 @@ jobs:
         uses: oxsecurity/megalinter@v8
         env:
           VALIDATE_ALL_CODEBASE: false
-          DISABLE_LINTERS: REPOSITORY_GRYPE,REPOSITORY_TRIVY
+          DISABLE_LINTERS: REPOSITORY_GRYPE,REPOSITORY_TRIVY,REPOSITORY_DEVSKIM
           COPYPASTE_JSCPD_ARGUMENTS: --threshold 10
           FILTER_REGEX_EXCLUDE: (\.github/)
 

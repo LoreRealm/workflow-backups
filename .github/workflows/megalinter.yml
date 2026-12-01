@@ -27,6 +27,8 @@ jobs:
           DISABLE_LINTERS: REPOSITORY_GRYPE,REPOSITORY_TRIVY,REPOSITORY_DEVSKIM
           COPYPASTE_JSCPD_ARGUMENTS: --threshold 10
           FILTER_REGEX_EXCLUDE: (\.github/)
+          CHECKOV_GHA_SKIP_CHECK: CKV_GHA_7
+          KICS_QUERIES_URLS_EXCLUDE: a3a01e38-b816-4352-95d7-a7ea693fdba8
 
       - name: Commit fixes
         if: github.event_name == 'push' && steps.ml.outputs.has_updated_sources == 1

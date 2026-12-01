@@ -23,3 +23,5 @@ jobs:
   diagnose:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
     uses: LoreRealm/workflow-backups/.github/workflows/diagnose-failure.yml@main
+    with:
+      run-id: ${{ github.event.workflow_run.id }}

@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      manifest-path:
+        description: "Path to module.json"
+        type: string
+        required: false
+        default: "module.json"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Gate the release on CI checks so a failing lint/audit/guardrail run
+  # blocks the release instead of racing it in parallel.
+  ci:
+    uses: LoreRealm/workflow-backups/.github/workflows/ci.yml@main
+
+  release:
+    needs: ci
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    uses: LoreRealm/workflow-backups/.github/workflows/foundry-release.yml@main
+    with:
+      manifest-path: ${{ inputs.manifest-path || 'module.json' }}

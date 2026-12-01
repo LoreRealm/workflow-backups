@@ -98,7 +98,7 @@ jobs:
       # --- pnpm (exact pin honored; lockfile-major fallback) ---
       - name: Setup pnpm
         if: steps.ecosystems.outputs.has_pnpm == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: ${{ steps.ecosystems.outputs.pnpm_version }}
 

@@ -1,0 +1,75 @@
+name: Diagnose Failed Build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update failure tracking issue
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const run = context.payload.workflow_run;
+            if (!run || run.conclusion !== 'failure') {
+              core.info('Triggering run did not fail - nothing to do.');
+              return;
+            }
+
+            const title = `CI failure: ${run.name} (#${run.run_number})`;
+
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: run.id
+            });
+
+            const failedJobs = jobs.filter(j => j.conclusion === 'failure');
+            let report = `**Run:** [${run.display_title || run.head_commit.message}](${run.html_url})\n`;
+            report += `**Commit:** ${run.head_sha.slice(0, 7)}\n`;
+            report += `**Branch:** ${run.head_branch}\n\n`;
+            report += `## Failed jobs\n\n`;
+            for (const j of failedJobs) {
+              report += `- **${j.name}**\n`;
+              const failedSteps = j.steps.filter(s => s.conclusion === 'failure');
+              for (const s of failedSteps) {
+                report += `  - step \`${s.name}\` failed at ${new Date(s.started_at).toISOString()}\n`;
+              }
+            }
+            report += `\nDownload the full logs from the run page (gear icon on each failed job).\n`;
+            report += `Issue auto-created by the diagnose workflow.`;
+
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'ci-failure'
+            }).catch(() => ({ data: [] }));
+
+            const existing = issues.data.find(i => i.title.startsWith('CI failure:'));
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: report
+              });
+              core.info(`Commented on existing issue #${existing.number}`);
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: title,
+                body: report,
+                labels: ['ci-failure']
+              });
+              core.info(`Created new failure issue`);
+            }

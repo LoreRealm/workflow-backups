@@ -21,7 +21,7 @@ jobs:
 
       - name: MegaLinter
         id: ml
-        uses: oxsecurity/megalinter@v8 # v88
+        uses: oxsecurity/megalinter@v10 # v88
         env:
           VALIDATE_ALL_CODEBASE: false
           DISABLE_LINTERS: REPOSITORY_GRYPE,REPOSITORY_TRIVY,REPOSITORY_DEVSKIM,REPOSITORY_CHECKOV,REPOSITORY_KICS

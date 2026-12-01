@@ -2,6 +2,17 @@ name: Foundry Release
 
 on:
   workflow_call:
+    inputs:
+      manifest-path:
+        description: "Path to the module manifest (Foundry module.json)"
+        type: string
+        required: false
+        default: "module.json"
+      node-version:
+        description: "Node.js version for the version-bump step"
+        type: string
+        required: false
+        default: "22"
 
 permissions:
   contents: write
@@ -22,16 +33,18 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: ${{ inputs.node-version }}
 
       - name: Determine Version Bump
         id: version
         shell: node {0}
+        env:
+          MANIFEST_PATH: ${{ inputs.manifest-path }}
         run: |
           const fs = require('fs');
           const { execSync } = require('child_process');
 
-          const manifest = JSON.parse(fs.readFileSync('module.json', 'utf8'));
+          const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, 'utf8'));
           const oldVersion = manifest.version;
           const parts = oldVersion.split('.').map(Number);
 
@@ -40,28 +53,32 @@ jobs:
             lastTag = execSync('git describe --tags --abbrev=0', { encoding: 'utf8' }).trim();
           } catch (e) {}
 
-          let range = '';
+          let log = '';
           try {
-            range = lastTag ? lastTag + '..HEAD' : 'HEAD';
-            execSync(`git log --format="%s%n%b%n---END---" ${range}`, { encoding: 'utf8', stdio: 'pipe' });
+            const range = lastTag ? `${lastTag}..HEAD` : 'HEAD';
+            log = execSync(`git log --format="%s%n%b%n---END---" ${range}`, { encoding: 'utf8', stdio: 'pipe' });
           } catch (e) {
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `skip=true\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
             console.log('Nothing to release.');
             return;
           }
 
-          const log = execSync(`git log --format="%s%n%b%n---END---" ${range}`, { encoding: 'utf8' });
           const entries = log.split('---END---').map(s => s.trim()).filter(Boolean);
+          if (entries.length === 0) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
+            console.log('No new commits since last tag - skipping.');
+            return;
+          }
 
           let level = 0;
           for (const entry of entries) {
             const body = entry.toLowerCase();
-            const subject = entry.split('\n')[0];
+            const subject = entry.split('\n')[0].toLowerCase();
             if (subject.match(/^[a-z]+(\(.+\))?!:/) || body.includes('breaking change') || /^major[:\s]/.test(body)) {
               level = Math.max(level, 3);
-            } else if (/^(feat|feature|add)(\(.+\))?[:\s]/.test(body)) {
+            } else if (/^(feat|feature|add)(\(.+\))?[:\s]/.test(subject)) {
               level = Math.max(level, 2);
-            } else if (/^(fix|patch|bugfix|docs|chore|refactor|style|perf|test)(\(.+\))?[:\s]/.test(body) || true) {
+            } else {
               level = Math.max(level, 1);
             }
           }
@@ -80,103 +97,121 @@ jobs:
           } catch (e) {}
 
           if (tagExists) {
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `skip=true\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
             console.log(`${tag} already exists - skipping.`);
             return;
           }
 
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `skip=false\n`);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `old_version=${oldVersion}\n`);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${newVersion}\n`);
-
-          let commits;
+          let commits = '';
           try {
-            commits = execSync(`git log --pretty=format:"- %s (%h)" ${lastTag}..HEAD`, { encoding: 'utf8' });
-          } catch (e) {
-            commits = execSync(`git log --pretty=format:"- %s (%h)"`, { encoding: 'utf8' });
-          }
-          const escaped = commits.split('\n').slice(0, 20).join('\\n');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `commits=${escaped}\n`);
+            commits = execSync(`git log --pretty=format:"- %s (%h)" ${lastTag ? lastTag + '..HEAD' : 'HEAD'}`, { encoding: 'utf8' });
+          } catch (e) {}
 
           let readmeContent = '';
           try {
             readmeContent = fs.readFileSync('README.md', 'utf8').split('\n').slice(0, 15).join('\n');
           } catch (e) {}
+
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=false\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `old_version=${oldVersion}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${newVersion}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `commits=${Buffer.from(commits.split('\n').slice(0, 20).join('\n')).toString('base64')}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `readme=${Buffer.from(readmeContent).toString('base64')}\n`);
 
           console.log(`Bumped ${oldVersion} -> ${newVersion} (level ${level})`);
 
-      - name: Update Manifest
+      - name: Update and Commit Manifest
+        id: commit-manifest
         if: steps.version.outputs.skip != 'true'
-        shell: node {0}
-        run: |
-          const fs = require('fs');
-          const version = process.env.NEW_VERSION;
-          const manifest = JSON.parse(fs.readFileSync('module.json', 'utf8'));
-          manifest.version = version;
-          manifest.download = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${version}/module-v${version}.zip`;
-          fs.writeFileSync('module.json', JSON.stringify(manifest, null, 4) + '\n');
-          console.log(`module.json: version=${version}`);
+        shell: bash
         env:
           NEW_VERSION: ${{ steps.version.outputs.version }}
+          MANIFEST_PATH: ${{ inputs.manifest-path }}
+        run: |
+          # JS below uses string concatenation, not template literals, because
+          # dollar-brace sequences inside shell single quotes confuse the
+          # lint rules applied to this script.
+          node -e '
+            const fs = require("fs");
+            const version = process.env.NEW_VERSION;
+            const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, "utf8"));
+            manifest.version = version;
+            manifest.download = "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/download/v" + version + "/module-v" + version + ".zip";
+            fs.writeFileSync(process.env.MANIFEST_PATH, JSON.stringify(manifest, null, 4) + "\n");
+          '
 
-      - name: Create Release
-        id: create-release
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$MANIFEST_PATH"
+          git commit -m "chore: release v${NEW_VERSION} [skip ci]"
+          git pull --rebase origin HEAD
+          git push
+
+          NEW_SHA=$(git rev-parse HEAD)
+          echo "new_sha=$NEW_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Build ZIP
+        if: steps.version.outputs.skip != 'true'
+        env:
+          OUT_ZIP: module-v${{ steps.version.outputs.version }}.zip
+        run: |
+          rm -f "$OUT_ZIP" module.zip
+          zip -r "$OUT_ZIP" . \
+            -x "$OUT_ZIP" \
+            -x "*.zip" \
+            -x "*.git*" \
+            -x ".github/**" \
+            -x "node_modules/*" \
+            -x "**/node_modules/*" \
+            -x "test/*" \
+            -x "*.DS_Store" \
+            -x "*.log"
+          ls -lh "$OUT_ZIP"
+
+      - name: Create Release and Upload Asset
         if: steps.version.outputs.skip != 'true'
         uses: actions/github-script@v7
         env:
           MODULE_VERSION: ${{ steps.version.outputs.version }}
-          COMMITS: ${{ steps.version.outputs.commits }}
+          TAG_NAME: ${{ steps.version.outputs.tag }}
+          COMMITS_B64: ${{ steps.version.outputs.commits }}
           README_B64: ${{ steps.version.outputs.readme }}
+          ASSET_PATH: module-v${{ steps.version.outputs.version }}.zip
+          TARGET_SHA: ${{ steps.commit-manifest.outputs.new_sha }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
+            const fs = require('fs');
             const version = process.env.MODULE_VERSION;
-            const commits = process.env.COMMITS || 'No detailed changelog available.';
+            const tagName = process.env.TAG_NAME;
+            const commits = process.env.COMMITS_B64
+              ? Buffer.from(process.env.COMMITS_B64, 'base64').toString('utf8') || 'No detailed changelog available.'
+              : 'No detailed changelog available.';
+            const readmeContent = process.env.README_B64
+              ? Buffer.from(process.env.README_B64, 'base64').toString('utf8')
+              : '';
 
-            let readmeContent = '';
-            if (process.env.README_B64) {
-              try {
-                readmeContent = Buffer.from(process.env.README_B64, 'base64').toString('utf8');
-              } catch (e) {}
-            }
+            const releaseNotes = `# ${tagName}\n\n${readmeContent}\n\n**Changes since last release:**\n\n${commits}\n\n*Automated release from CI/CD pipeline.*`;
 
-            const releaseNotes = `# v${version}\n\n${readmeContent}\n\n**Changes since last release:**\n\n${commits}\n\n*Automated release from CI/CD pipeline.*`;
-            const tagName = `v${version}`;
-
-            await github.rest.repos.createRelease({
+            const release = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
               tag_name: tagName,
+              target_commitish: process.env.TARGET_SHA || context.sha,
               name: tagName,
               body: releaseNotes,
               draft: false,
-              make_latest: "true"
+              make_latest: 'true'
             });
-            core.info(`Created and published release ${tagName}`);
-            core.setOutput('tag', tagName);
 
-      - name: Build ZIP
-        if: steps.version.outputs.skip != 'true'
-        run: |
-          zip -r module.zip . -x "*.git*" "node_modules/*" "test/*" ".github/*"
+            const data = fs.readFileSync(process.env.ASSET_PATH);
+            await github.rest.repos.uploadReleaseAsset({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: release.data.id,
+              name: process.env.ASSET_PATH,
+              data
+            });
 
-      - name: Upload Release Asset
-        if: steps.version.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cp module.zip "module-v${{ steps.version.outputs.version }}.zip"
-          gh release upload "${{ steps.create-release.outputs.tag }}" \
-            "module-v${{ steps.version.outputs.version }}.zip" \
-            --repo "${{ github.repository }}" \
-            --clobber
-
-      - name: Commit Bumped Manifest
-        if: steps.version.outputs.skip != 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add module.json
-          git commit -m "chore: release v${{ steps.version.outputs.version }} [skip ci]"
-          git push
+            core.info(`Published ${tagName} with asset ${process.env.ASSET_PATH}`);

@@ -20,15 +20,16 @@ jobs:
     if: github.event_name != 'workflow_run'
     cache-mode: read
     permissions:
-      contents: read
+      contents: write
     uses: LoreRealm/workflow-backups/.github/workflows/megalinter.yml@main
 
   diagnose:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
-    cache-mode: read
-    permissions:
-      contents: read
-      issues: write
-    uses: LoreRealm/workflow-backups/.github/workflows/diagnose-failure.yml@main
-    with:
-      run-id: ${{ github.event.workflow_run.id }}
+      if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+      cache-mode: read
+      permissions:
+        contents: read
+        issues: write
+        actions: read
+      uses: LoreRealm/workflow-backups/.github/workflows/diagnose-failure.yml@main
+      with:
+        run-id: ${{ github.event.workflow_run.id }}

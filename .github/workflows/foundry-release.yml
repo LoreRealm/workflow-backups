@@ -41,6 +41,12 @@ jobs:
           const fs = require('fs');
           const { execSync } = require('child_process');
 
+          if (!fs.existsSync(process.env.MANIFEST_PATH)) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
+            console.log('No module manifest at ' + process.env.MANIFEST_PATH + ' - nothing to release.');
+            return;
+          }
+
           // Strip a UTF-8 BOM: Windows editors add one and JSON.parse rejects it.
           const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, 'utf8').replace(/^\uFEFF/, ''));
           const oldVersion = manifest.version;

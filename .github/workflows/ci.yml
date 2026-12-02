@@ -20,8 +20,6 @@ jobs:
     permissions:
       contents: read
     uses: LoreRealm/workflow-backups/.github/workflows/megalinter.yml@main
-    with:
-      cache-mode: read
 
   audit:
     uses: LoreRealm/workflow-backups/.github/workflows/audit.yml@main

@@ -22,8 +22,6 @@ jobs:
     permissions:
       contents: write
     uses: LoreRealm/workflow-backups/.github/workflows/megalinter.yml@main
-    with:
-      cache-mode: none
 
   diagnose:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
@@ -33,5 +31,4 @@ jobs:
       actions: read
     uses: LoreRealm/workflow-backups/.github/workflows/diagnose-failure.yml@main
     with:
-      cache-mode: none
       run-id: ${{ github.event.workflow_run.id }}

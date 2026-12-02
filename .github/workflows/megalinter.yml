@@ -2,10 +2,6 @@ name: MegaLinter
 
 on:
   workflow_call:
-    inputs:
-      cache-mode:
-        type: string
-        required: false
 
 permissions:
   contents: write

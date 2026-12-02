@@ -17,7 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
+  actions: read
 
 jobs:
   # Gate the release on CI checks so a failing lint/audit/guardrail run
@@ -31,6 +32,7 @@ jobs:
     needs: ci
     permissions:
       contents: write
+      actions: read
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     uses: LoreRealm/workflow-backups/.github/workflows/foundry-release.yml@main
     with:

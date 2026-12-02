@@ -1,9 +1,6 @@
 name: Release
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       manifest-path:
@@ -21,8 +18,6 @@ permissions:
   actions: read
 
 jobs:
-  # Gate the release on CI checks so a failing lint/audit/guardrail run
-  # blocks the release instead of racing it in parallel.
   ci:
     permissions:
       contents: write
@@ -33,7 +28,7 @@ jobs:
     permissions:
       contents: write
       actions: read
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     uses: LoreRealm/workflow-backups/.github/workflows/foundry-release.yml@main
     with:
       manifest-path: ${{ inputs.manifest-path || 'module.json' }}

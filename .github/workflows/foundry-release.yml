@@ -18,9 +18,6 @@ permissions:
   contents: write
   actions: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   release:

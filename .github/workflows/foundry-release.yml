@@ -44,6 +44,7 @@ jobs:
           const fs = require('fs');
           const { execSync } = require('child_process');
 
+          // Strip a UTF-8 BOM: Windows editors add one and JSON.parse rejects it.
           const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, 'utf8').replace(/^\uFEFF/, ''));
           const oldVersion = manifest.version;
           const parts = oldVersion.split('.').map(Number);
@@ -135,9 +136,16 @@ jobs:
           node -e '
             const fs = require("fs");
             const version = process.env.NEW_VERSION;
-            const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, "utf8"));
+            const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, "utf8").replace(/^\uFEFF/, ""));
+            const repo = process.env.GITHUB_REPOSITORY;
             manifest.version = version;
-            manifest.download = "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/download/v" + version + "/module-v" + version + ".zip";
+            manifest.download = "https://github.com/" + repo + "/releases/download/v" + version + "/module-v" + version + ".zip";
+            // Foundry only reads the keys "manifest" and "download" for update checks.
+            // Always (re)write them so a bad hand edit cannot break updates again.
+            manifest.manifest = "https://raw.githubusercontent.com/" + repo + "/" + process.env.GITHUB_REF_NAME + "/" + process.env.MANIFEST_PATH;
+            manifest.url = "https://github.com/" + repo;
+            delete manifest.manifestURL;
+            delete manifest.downloadURL;
             fs.writeFileSync(process.env.MANIFEST_PATH, JSON.stringify(manifest, null, 4) + "\n");
           '
 
